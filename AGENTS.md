@@ -21,7 +21,7 @@ There is no active workflow runtime, no `/confirm` route, and no legacy `/chat` 
 ## Current Architecture
 
 - `app/api/chat_routes.py`: FastAPI routes for `/chat/agent`, `/download`, `/health`, session management, approvals, settings, and router inclusion for qB, M-Team, and memory.
-- `/chat/agent`: the active Agent route. It delegates conversation lifecycle to `NasClawAgentRunner`, registers 24 base tools plus 14 MCP filesystem tools (when active). Read-only tools execute immediately; action tools require user approval unless an eligible `qb_add_torrent(s)` call is covered by an active session download authorization grant. Supports multi-turn history, and persists JSON conversation checkpoints under `memory/agent-sessions/{session_id}.json`.
+- `/chat/agent`: the active Agent route. It delegates conversation lifecycle to `NasClawAgentRunner`, registers 24 base tools plus 13 MCP filesystem tools (when active). Read-only tools execute immediately; action tools require user approval unless an eligible `qb_add_torrent(s)` call is covered by an active session download authorization grant. Supports multi-turn history, and persists JSON conversation checkpoints under `memory/agent-sessions/{session_id}.json`.
 - `GET /chat/agent/sessions`: lists persisted Agent conversation checkpoint summaries. Does not call an LLM or tools.
 - `GET /chat/agent/sessions/{session_id}`: returns one persisted Agent conversation checkpoint with renderable message history. Does not call an LLM or tools.
 - `POST /chat/agent/sessions/{session_id}/approvals/{approval_id}/approve`: approves a pending Agent tool call. Optional body `{"decision":"approve_once"}` or `{"decision":"approve_and_grant_session"}` controls whether an eligible download-add approval also creates a session grant. For checkpoints with `paused_loop`, the runner validates the paused provider tool call against the approval record, executes the tool, appends the provider `tool` result, and resumes the normal tool loop. Legacy checkpoints without `paused_loop` fall back to the deterministic approval summary path.
@@ -60,7 +60,7 @@ There is no active workflow runtime, no `/confirm` route, and no legacy `/chat` 
 
 ### MCP Filesystem Integration
 
-The project integrates a filesystem MCP server (`@modelcontextprotocol/server-filesystem` via `npx`) for media library organization. Managed by `app/mcp_pool.py` with process-level lifecycle. 14 tools exposed to the Agent (read, write, create_directory, list_directory, move_file, search_files, get_file_info, etc.). Configuration routed through `Settings` (`app/config.py`) supporting process env vars and `.env` fallback: `MCP_FS_ENABLED` (default `true`) and `MCP_FS_ALLOWED_DIRS` (default `""`). Docker deployments use volume mapping with Node.js in the Dockerfile.
+The project integrates a filesystem MCP server (`@modelcontextprotocol/server-filesystem`, version pinned in `app/mcp_pool.py`) for media library organization. Managed by `app/mcp_pool.py` with process-level lifecycle. The pinned 2.4.3 server exposes 16 tools while `_MCP_CHAT_TOOLS` whitelists 13 for the Agent (read, write, edit, create_directory, list_directory, move_file, search_files, get_file_info, etc.); deprecated `read_file` and the new `append_file`/`copy_file` write tools are not exposed. Configuration routed through `Settings` (`app/config.py`) supporting process env vars and `.env` fallback: `MCP_FS_ENABLED` (default `true`) and `MCP_FS_ALLOWED_DIRS` (default `""`). Docker deployments use volume mapping with Node.js in the Dockerfile. The MCP server version is pinned in `mcp-server-version.txt` (read by both the Dockerfile build and `app/mcp_pool.py`), and the Dockerfile's Node.js major is tied to that server's `engines.node`. To upgrade the server: edit `mcp-server-version.txt`, check the new version's engines (`npm view @modelcontextprotocol/server-filesystem@<version> engines`), bump the `node:24-*` stage only if the requirement went up, then rebuild — `npm install --engine-strict` fails the build on a mismatch instead of failing at container start.
 
 ### Skill System
 
@@ -147,7 +147,7 @@ Key design points:
 
 ### Docker Deployment
 
-`Dockerfile` installs Node.js (for `npx`/MCP) alongside Python dependencies. Container listens on fixed port 18000; `docker-compose.yml` maps `${APP_PORT:-18000}:18000` for host port selection. Bridge networking (no longer host mode). Volumes for NAS media paths, `memory/`, and `skills/` (mounted, not copied). See `.env` for configuration.
+`Dockerfile` copies Node.js 24 from the official `node:24-bookworm-slim` stage (MCP filesystem server 2.x requires Node >= 24) and preinstalls the pinned MCP filesystem server; `npx` remains a local-dev fallback. Container listens on fixed port 18000; `docker-compose.yml` maps `${APP_PORT:-18000}:18000` for host port selection. Bridge networking (no longer host mode). Volumes for NAS media paths, `memory/`, and `skills/` (mounted, not copied). See `.env` for configuration.
 
 ## Dev Commands
 
@@ -186,7 +186,7 @@ A `Makefile` and `package.json` provide convenience scripts for build and test.
 Continue evolving the gated Agent loop:
 
 ```text
-POST   /chat/agent    # Agent loop with 24 base tools + 14 MCP tools + approval gating
+POST   /chat/agent    # Agent loop with 24 base tools + 13 MCP tools + approval gating
 GET    /chat/agent/sessions
 GET    /chat/agent/sessions/{session_id}
 PATCH  /chat/agent/sessions/{session_id}       # rename (metadata.title)
@@ -194,7 +194,7 @@ DELETE /chat/agent/sessions/{session_id}       # delete checkpoint
 POST   /download      # stable explicit download action
 ```
 
-The current Agent loop exposes 24 base tools. Read-only tools (`current_time`, `memory_search`, `mteam_search`, `tavily_search`, four TMDB tools, `member_profile`, three qB read tools, `task_list`, `list_task_events`) execute freely; `remember_this` writes to the memory inbox; `skill_load` loads domain instructions. qB add/control/speed actions plus `monitor_download`, `update_download_monitor`, and `task_cancel` are confirm-gated. `qb_add_torrent(s)` requires batch-level `completion_action=none|notify|organize`; simple “download” uses `notify`, organize must be explicit, and only eligible `none|notify` adds may use a session grant. `monitor_download` exposes `start_at`, `mode=once|until_complete`, and `on_completed=notify|organize`. An additional 14 MCP filesystem tools are available when active. All qB submissions remain paused.
+The current Agent loop exposes 24 base tools. Read-only tools (`current_time`, `memory_search`, `mteam_search`, `tavily_search`, four TMDB tools, `member_profile`, three qB read tools, `task_list`, `list_task_events`) execute freely; `remember_this` writes to the memory inbox; `skill_load` loads domain instructions. qB add/control/speed actions plus `monitor_download`, `update_download_monitor`, and `task_cancel` are confirm-gated. `qb_add_torrent(s)` requires batch-level `completion_action=none|notify|organize`; simple “download” uses `notify`, organize must be explicit, and only eligible `none|notify` adds may use a session grant. `monitor_download` exposes `start_at`, `mode=once|until_complete`, and `on_completed=notify|organize`. An additional 13 MCP filesystem tools are available when active (the server exposes 16; deprecated `read_file` and `append_file`/`copy_file` stay off the chat whitelist). All qB submissions remain paused.
 
 The runtime task system provides Agent-driven download monitoring and post-download organization. Settings only grants organization authority; it never creates tasks or selects completion behavior. `download_watch` executes the canonical monitor matrix, then emits notification/incomplete events or spawns an `organize_download` child. Organization snapshots are captured at intent creation and intersected with current policy at execution; missing/corrupt/disabled/narrowed policy fails closed, while policy expansion cannot enlarge old authority. Task events remain independent from task lifecycle and are injected into the next real conversation turn. The `OperationJournal` remains reserved for V2 reconciliation.
 

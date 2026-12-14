@@ -25,7 +25,7 @@ NasClawBot is a single-user NAS/PT media assistant and Agent engineering playgro
 - `qb_add_torrent` does not expose `qb_category` to the LLM; the category is derived server-side. The Agent sees optional `save_path` and `tag` (for media type labeling, e.g. 电影/电视剧/动漫). Use `qb_list_tags` to query existing qB tags.
 
 - There is no `/confirm` route, no `confirmation_payload`, no `HelloAgentWorkflowRunner`, no `SequentialWorkflow`, no active workflow runtime.
-- `/chat/agent` is the active Agent route. It delegates to `NasClawAgentRunner`, which uses `ToolCallingAgent` with 24 base tools: the existing time/memory/search/TMDB/qB/skill tools plus `monitor_download`, `update_download_monitor`, `task_list`, `task_cancel`, and `list_task_events`. An additional 14 MCP filesystem tools are registered dynamically when the MCP pool is active. Read-only tools and `task_list`/`list_task_events` execute immediately; qB mutations, monitor create/update, and task cancellation require approval. Session grants apply only to eligible `qb_add_torrent` calls and never cover organize completion or monitor/task mutations. Checkpoints live under `memory/agent-sessions/{session_id}.json`.
+- `/chat/agent` is the active Agent route. It delegates to `NasClawAgentRunner`, which uses `ToolCallingAgent` with 24 base tools: the existing time/memory/search/TMDB/qB/skill tools plus `monitor_download`, `update_download_monitor`, `task_list`, `task_cancel`, and `list_task_events`. An additional 13 MCP filesystem tools are registered dynamically when the MCP pool is active. Read-only tools and `task_list`/`list_task_events` execute immediately; qB mutations, monitor create/update, and task cancellation require approval. Session grants apply only to eligible `qb_add_torrent` calls and never cover organize completion or monitor/task mutations. Checkpoints live under `memory/agent-sessions/{session_id}.json`.
 - `GET /chat/agent/sessions` lists persisted Agent checkpoint summaries without calling an LLM or tools.
 - `GET /chat/agent/sessions/{session_id}` returns one persisted Agent checkpoint with renderable message history, also without calling an LLM or tools.
 - `POST /chat/agent/sessions/{session_id}/approvals/{approval_id}/approve` approves a pending Agent tool call. Optional body `{"decision":"approve_once"}` or `{"decision":"approve_and_grant_session"}` controls whether an eligible download-add approval also creates a session grant. For checkpoints with `paused_loop`, the runner validates the paused provider tool call against the approval record, executes the tool, appends the provider `tool` result, and resumes the normal tool loop with `tool_choice="auto"`. Legacy checkpoints without `paused_loop` fall back to the deterministic approval summary path.
@@ -55,18 +55,18 @@ NasClawBot is a single-user NAS/PT media assistant and Agent engineering playgro
 
 ### MCP Filesystem Integration
 
-The project integrates a filesystem MCP server (`@modelcontextprotocol/server-filesystem` via `npx`) for media library organization. Configuration:
+The project integrates a filesystem MCP server (`@modelcontextprotocol/server-filesystem`, version pinned in `app/mcp_pool.py`) for media library organization. Configuration:
 
 | Env Var | Default | Purpose |
 |---------|---------|---------|
 | `MCP_FS_ENABLED` | `true` | Set to `false`/`0`/`no` to disable — routed through `Settings.mcp_fs_enabled` |
 | `MCP_FS_ALLOWED_DIRS` | `""` | Comma-separated allowed directories — routed through `Settings.mcp_fs_allowed_dirs` |
 
-The MCP pool is managed by `app/mcp_pool.py` with process-level lifecycle (startup/shutdown via FastAPI lifespan). Configuration is routed through `Settings` (`app/config.py`) supporting process env vars and `.env` fallback: `mcp_fs_enabled` (default `true`) and `mcp_fs_allowed_dirs` (default `""`). 14 tools are exposed to the Agent: `read_file`, `read_text_file`, `read_media_file`, `read_multiple_files`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `move_file`, `search_files`, `get_file_info`, `list_allowed_directories`.
+The MCP pool is managed by `app/mcp_pool.py` with process-level lifecycle (startup/shutdown via FastAPI lifespan). Configuration is routed through `Settings` (`app/config.py`) supporting process env vars and `.env` fallback: `mcp_fs_enabled` (default `true`) and `mcp_fs_allowed_dirs` (default `""`). The pinned server exposes 16 tools; the `_MCP_CHAT_TOOLS` whitelist registers 13 of them for the Agent: `read_text_file`, `read_media_file`, `read_multiple_files`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `move_file`, `search_files`, `get_file_info`, `list_allowed_directories`. Deprecated `read_file` and the write tools `append_file`/`copy_file` are not exposed.
 
 MCP tools are named `mcp_filesystem_{tool_name}` and are registered dynamically via `register_mcp_tools()`. They default to `ALLOW` at the Gate layer (no approval required). The bridge layer (`McpBridgeTool`) converts MCP JSON Schema input schemas to hello_agents `ToolParameter` lists.
 
-Docker deployments use volume mapping (`-v /vol1/1000/影视:/影视`) with `MCP_FS_ALLOWED_DIRS=/影视`. The Dockerfile includes Node.js for `npx`.
+Docker deployments use volume mapping (`-v /vol1/1000/影视:/影视`) with `MCP_FS_ALLOWED_DIRS=/影视`. The Dockerfile copies Node.js 24 from the official node image and preinstalls the pinned MCP filesystem server (2.x requires Node >= 24). The version is pinned in `mcp-server-version.txt` (read by both the Dockerfile build and `app/mcp_pool.py`); upgrade by editing that file, checking the new version's `engines.node`, bumping the `node:24-*` stage only if needed, then rebuilding — the build uses `--engine-strict` and fails on a Node/server mismatch.
 
 ### Skill System
 
@@ -342,7 +342,7 @@ Generic MCP (Model Context Protocol) client bridge — JSON-RPC 2.0 over STDIO t
 
 ### Docker Deployment
 
-`Dockerfile` installs Node.js (for `npx`/MCP) alongside Python dependencies. Container listens on fixed port 18000; `docker-compose.yml` maps `${APP_PORT:-18000}:18000` so users can choose the host port. Bridge networking (no longer host mode). Volume mapping for NAS media paths and `skills/` directory (mounted, not copied). See `.env` for configuration.
+`Dockerfile` copies Node.js 24 from the official `node:24-bookworm-slim` stage (MCP filesystem server 2.x requires Node >= 24) and preinstalls the pinned MCP filesystem server; `npx` remains a local-dev fallback. Container listens on fixed port 18000; `docker-compose.yml` maps `${APP_PORT:-18000}:18000` so users can choose the host port. Bridge networking (no longer host mode). Volume mapping for NAS media paths and `skills/` directory (mounted, not copied). See `.env` for configuration.
 
 ### Current Agent Loop
 
@@ -359,7 +359,7 @@ POST /chat/agent
      qb_set_global_speed, qb_set_torrent_speed, skill_load,
      monitor_download, update_download_monitor, task_list, task_cancel,
      list_task_events
-  + 14 MCP filesystem tools (when MCP pool active)
+  + 13 MCP filesystem tools (when MCP pool active)
   -> Filter selects allowed tools; Gate requires approval for action tools
   -> tool result back to LLM
   -> mark task events as injected

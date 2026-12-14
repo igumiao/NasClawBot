@@ -152,7 +152,7 @@ NasClawBot 的核心工程边界在 `hello_agents/` 与 `app/agent/runner.py`：
 | qB 动作 | `qb_add_torrent`, `qb_control_torrent`, `qb_set_global_speed`, `qb_set_torrent_speed` |
 | 后台任务 | `monitor_download`, `update_download_monitor`, `task_list`, `task_cancel`, `list_task_events` |
 | 技能 | `skill_load` |
-| MCP filesystem | `mcp_filesystem_read_text_file`, `write_file`, `edit_file`, `list_directory`, `move_file`, `search_files`, `get_file_info` 等 |
+| MCP filesystem | 服务端（2.4.3）暴露 16 个工具，聊天 Agent 白名单 13 个：`mcp_filesystem_read_text_file`、`write_file`、`edit_file`、`list_directory`、`move_file`、`search_files`、`get_file_info` 等 |
 
 M-Team Agent-facing contract 保持刻意收窄：`keyword`、`sort_by`、`imdb`、`douban` 都是可选参数；内部固定 normal mode，第一页 20 条，返回最多 10 个候选。`discount`、分页、原始 sort 字段和分类不暴露给 LLM，只作为候选信息或 adapter 细节处理。
 
@@ -286,7 +286,7 @@ TraceLogger 按 session ID 管理生命周期，支持 `request_start`、`reques
 | Agent | HelloAgents 二次开发 Harness |
 | LLM | DeepSeek 或任意 OpenAI-compatible API |
 | 外部集成 | M-Team, TMDB, Tavily, qBittorrent |
-| MCP | `@modelcontextprotocol/server-filesystem` via `npx` |
+| MCP | `@modelcontextprotocol/server-filesystem`（版本锁定，镜像内预装 Node 24 运行） |
 | 持久化 | JSON checkpoint, markdown memory, Settings JSON, SQLite runtime tasks/events |
 | 部署 | Docker / docker compose |
 

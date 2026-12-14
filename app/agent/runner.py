@@ -146,9 +146,16 @@ _SESSION_LOCKS_GUARD = Lock()
 _SETTINGS_DIR = Path(__file__).resolve().parents[2] / "memory" / "settings"
 _MEMORY_DIR = Path(__file__).resolve().parents[2] / "memory" / "agent-memory"
 
-# MCP filesystem tools available to the chat Agent.  The deprecated `read_file`
-# (aliased to read_text_file by the server) is excluded — the canonical
-# `read_text_file` with head/tail support is the only text-file reader.
+# MCP filesystem tools available to the chat Agent.  The pinned server (2.4.3)
+# exposes 16 tools; this whitelist registers 13 of them.  Excluded:
+#   - `read_file` (deprecated; aliased to read_text_file by the server)
+#   - `append_file` / `copy_file` (write tools added in server 2.2.0; current
+#     workflows only need create_directory + move_file, so they stay unexposed)
+#
+# If `append_file`/`copy_file` are ever exposed here, they MUST also be added to
+# the Gate confirm list and to `_EXECUTABLE_TOOLS` in this module, and to
+# `_FILESYSTEM_TOOLS` in evals/metrics.py — otherwise approval either cannot
+# be granted or silently skips the confirmation.
 _MCP_CHAT_TOOLS: list[str] = [
     "read_text_file",
     "read_media_file",

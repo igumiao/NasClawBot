@@ -6,7 +6,12 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python runtime
+# Stage 2: Node.js runtime for the MCP filesystem server
+# MCP filesystem server 2.x declares engines.node >= 24, so the distro package
+# (Debian trixie ships Node 20) is not usable. Copy Node 24 from the official image.
+FROM node:24-bookworm-slim AS nodejs
+
+# Stage 3: Python runtime
 FROM python:3.12-slim
 WORKDIR /app
 
@@ -15,12 +20,31 @@ WORKDIR /app
 RUN sed -i 's|http://deb.debian.org/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
     && sed -i 's|http://security.debian.org/debian-security|https://mirrors.tuna.tsinghua.edu.cn/debian-security|g' /etc/apt/sources.list.d/debian.sources
 
-# Install system deps (Node.js required for MCP filesystem server via npx)
+# System deps: ca-certificates + C/C++ runtime libs required by the Node.js binary
+# (Node.js comes from the nodejs stage, not from the distro package)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    nodejs \
-    npm \
+    libstdc++6 \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
+
+# Node.js 24 (MCP filesystem server 2.x requires Node >= 24).
+# The Node major tracks the server's engines requirement: bump both together
+# when mcp-server-version.txt moves to a server line that needs a newer Node.
+COPY --from=nodejs /usr/local/bin/node /usr/local/bin/node
+COPY --from=nodejs /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version && npm --version
+
+# Preinstall the pinned MCP filesystem server so startup needs no npm registry access.
+# The version lives in mcp-server-version.txt — the single source of truth also read
+# by app/mcp_pool.py. --engine-strict fails the build when the server's engines.node
+# does not match the Node.js installed above, instead of failing at container start.
+COPY mcp-server-version.txt ./
+RUN MCP_FS_SERVER_VERSION="$(cat mcp-server-version.txt)" \
+    && npm install -g --engine-strict \
+       "@modelcontextprotocol/server-filesystem@${MCP_FS_SERVER_VERSION}"
 
 ENV PYTHONPATH=/app
 ENV PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/

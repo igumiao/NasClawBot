@@ -19,6 +19,7 @@ Docker 部署示例:
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 
 from hello_agents.tools.mcp.client import McpConnection, McpPool, McpServerConfig
@@ -27,9 +28,36 @@ from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-_mcp_pool: McpPool | None = None
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# MCP filesystem server 版本唯一来源：仓库根目录的 mcp-server-version.txt。
+# Dockerfile 构建期与这里读取同一个文件，避免两处版本各自漂移。
+# 2.x 系列声明 engines.node >= 24，镜像必须自带 Node 24（见 Dockerfile）；
+# 不要用 latest，否则 npx 会在容器启动时抓到与 Node 版本不兼容的 server。
+MCP_FS_SERVER_NAME = "@modelcontextprotocol/server-filesystem"
+MCP_FS_SERVER_VERSION_FILE = PROJECT_ROOT / "mcp-server-version.txt"
+MCP_FS_SERVER_BINARY = "mcp-server-filesystem"
+
+
+def _mcp_server_package() -> str:
+    """Resolve the pinned MCP server package spec from mcp-server-version.txt."""
+    try:
+        version = MCP_FS_SERVER_VERSION_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        version = ""
+    if not version:
+        version = "2.4.3"
+        logger.warning(
+            "MCP server version file missing or empty (%s); falling back to %s",
+            MCP_FS_SERVER_VERSION_FILE,
+            version,
+        )
+    return f"{MCP_FS_SERVER_NAME}@{version}"
+
+
+MCP_FS_PACKAGE = _mcp_server_package()
+
+_mcp_pool: McpPool | None = None
 
 
 def _parse_allowed_dirs() -> list[str]:
@@ -62,13 +90,24 @@ async def init_mcp_pool() -> McpPool | None:
         return None
 
     allowed_dirs = _parse_allowed_dirs()
+    logger.info("MCP filesystem server: %s", MCP_FS_PACKAGE)
     logger.info("MCP filesystem allowed dirs: %s", allowed_dirs)
 
-    config = McpServerConfig(
-        name="filesystem",
-        command="npx",
-        args=["-y", "@modelcontextprotocol/server-filesystem"] + allowed_dirs,
-    )
+    # 镜像内已预装 server（见 Dockerfile），优先直接用二进制，运行时无需访问 npm registry；
+    # 本地开发未安装时回退到 npx，并锁定版本，防止 latest 再次引入更高的 Node 要求。
+    if shutil.which(MCP_FS_SERVER_BINARY):
+        config = McpServerConfig(
+            name="filesystem",
+            command=MCP_FS_SERVER_BINARY,
+            args=allowed_dirs,
+        )
+        logger.info("MCP filesystem using preinstalled binary: %s", MCP_FS_SERVER_BINARY)
+    else:
+        config = McpServerConfig(
+            name="filesystem",
+            command="npx",
+            args=["-y", MCP_FS_PACKAGE] + allowed_dirs,
+        )
 
     _mcp_pool = McpPool([McpConnection(config)])
     results = await _mcp_pool.start_all()
@@ -76,7 +115,7 @@ async def init_mcp_pool() -> McpPool | None:
     if results.get("filesystem"):
         tools = _mcp_pool.get_tools("filesystem")
         logger.info(
-            "MCP filesystem connected — %d tools: %s",
+            "MCP filesystem connected — %d tools exposed by server: %s",
             len(tools),
             [t.name for _, t in tools],
         )
